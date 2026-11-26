@@ -26,6 +26,7 @@ pub struct PP5002Bus {
     pub firewire: devices::TSB43AA82,
     pub usb: devices::Usb5002,
     pub unk4000: devices::Unk5002_4000,
+    pub mailbox: devices::Mailbox5002,
     pub debug_button_irq: irq::Sender,
 }
 
@@ -50,6 +51,7 @@ impl PP5002Bus {
         flash_rom: Option<Box<[u8]>>,
     ) -> PP5002Bus {
         let (debug_button_irq_tx, debug_button_irq_rx) = irq::new(irq_pending.clone(), "DEBUG: button press (Hold-key hijack)");
+        let (mbx_irq_tx, mbx_irq_rx) = irq::new(irq_pending.clone(), "Mailbox");
 
         let mut core = PpCore::new(
             model,
@@ -67,6 +69,7 @@ impl PP5002Bus {
             .register(11, core.timer1_irq_rx.clone())
             .register(12, core.timer2_irq_rx.clone())
             .register(14, core.gpio0_irq_rx.clone())
+            .register(18, mbx_irq_rx)
             // .register(30, dma_irq_rx) // dma out
             // .register(31, dma_irq_rx) // dma in
 
@@ -105,6 +108,7 @@ impl PP5002Bus {
             firewire: TSB43AA82::new(),
             usb: Usb5002::new(),
             unk4000: Unk5002_4000::new(),
+            mailbox: Mailbox5002::new(mbx_irq_tx),
             debug_button_irq: debug_button_irq_tx,
         }
     }
@@ -143,7 +147,7 @@ macro_rules! mmap {
                     match phys_addr {
                         $($start_ram$(..=$end_ram)? => self.$ram.$fn(phys_addr - $start_ram),)*
                         $($start_dev$(..=$end_dev)? => self.$dev.$fn(phys_addr - $start_dev),)*
-                        _ => Err(MemException::Unexpected),
+                        _ => Err(MemException::StubRead(log::Level::Error, 0)),
                     }
                 }
             };
@@ -256,7 +260,7 @@ mmap! {
         0xcf00_5000..=0xcf00_50ff => devcon,
         0x2a0_00000..=0x2a00_00ff => total_mystery,
         0x2c0_00000..=0x2c00_00ff => total_mystery,
-        0xc800_4000..=0xc800_4fff => total_mystery,
+        0xc800_4000..=0xc800_4fff => mailbox,
         0xf000_0000..=0xf000_ffff => memcon,
     }
 }

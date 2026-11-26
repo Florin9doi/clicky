@@ -30,18 +30,28 @@ fn alias_sdram_address(addr: u32) -> u32 {
     }
 }
 
+fn alias_sdram_address_5002(addr: u32) -> u32 {
+    match addr {
+        0x2a00_0000..=0x2a00_00ff | 0x2c00_0000..=0x2c00_00ff => addr,
+        0x2a00_0000..=0x2fff_ffff => 0x2800_0000 | (addr & 0x01ff_ffff),
+        _ => addr,
+    }
+}
+
 /// PP5020 Memory Controller. Content varies based on which CPU/COP is
 /// performing the access.
 #[derive(Debug)]
 pub struct MemCon {
+    pp5002: bool,
     selected: CpuId,
     cpucon: MemConImpl,
     copcon: MemConImpl,
 }
 
 impl MemCon {
-    pub fn new() -> MemCon {
+    pub fn new(pp5002: bool) -> MemCon {
         MemCon {
+            pp5002,
             selected: CpuId::Cpu,
             cpucon: MemConImpl::new(),
             copcon: MemConImpl::new(),
@@ -55,9 +65,14 @@ impl MemCon {
     }
 
     pub fn virt_to_phys(&self, addr: u32, access: MemAccessKind) -> (u32, Protection) {
-        match self.selected {
+        let (phys_addr, prot) = match self.selected {
             CpuId::Cpu => self.cpucon.virt_to_phys(addr, access),
             CpuId::Cop => self.copcon.virt_to_phys(addr, access),
+        };
+        if self.pp5002 {
+            (alias_sdram_address_5002(phys_addr), prot)
+        } else {
+            (phys_addr, prot)
         }
     }
 

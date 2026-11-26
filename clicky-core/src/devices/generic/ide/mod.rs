@@ -88,6 +88,7 @@ enum IdeCmd {
     WriteDMA = 0xca,
     WriteDMANoRetry = 0xcb,
 
+    ExecuteDeviceDiagnostic = 0x90,
     InitializeDriveParameters = 0x91,
 
     Smart = 0xb0,
@@ -268,6 +269,7 @@ struct IdeDrive {
 
     state: IdeDriveState,
     remaining_sectors: usize,
+    dma_cmd: bool,
 
     iobuf: IdeIoBuf,
     reg: IdeRegs,
@@ -283,6 +285,7 @@ impl IdeDrive {
 
             state: IdeDriveState::Idle,
             remaining_sectors: 0,
+            dma_cmd: false,
 
             iobuf: IdeIoBuf::empty(),
             reg: IdeRegs {
@@ -374,7 +377,7 @@ impl IdeDrive {
                         .set_bit(reg::STATUS::BSY, false);
 
                     // DMA only fires a single IRQ at the end of the transfer
-                    if !self.cfg.transfer_mode.is_dma() {
+                    if !self.dma_cmd {
                         self.assert_intrq();
                     }
 
@@ -424,7 +427,7 @@ impl IdeDrive {
                     .set_bit(reg::STATUS::BSY, false);
 
                 // DMA only fires a single IRQ at the end of the transfer
-                if !self.cfg.transfer_mode.is_dma() {
+                if !self.dma_cmd {
                     self.assert_intrq();
                 }
 
@@ -536,6 +539,7 @@ impl IdeDrive {
 
                 // basically just ReadSectors, except it only fires a _single_
                 // IRQ at the end of the transfer, and asserts dmarq
+                self.dma_cmd = true;
                 self.dmarq.assert();
                 (self.reg.status).set_bit(reg::STATUS::BSY, false);
                 self.exec_cmd(ReadSectors as u8)
@@ -576,7 +580,7 @@ impl IdeDrive {
                         .set_bit(reg::STATUS::DRQ, true);
 
                     // TODO: fire interrupt?
-                    if !self.cfg.transfer_mode.is_dma() {
+                    if !self.dma_cmd {
                         self.assert_intrq();
                     }
 
@@ -622,6 +626,7 @@ impl IdeDrive {
 
                 // basically just WriteSectors, except it only fires a _single_
                 // IRQ at the end of the transfer, and asserts dmarq
+                self.dma_cmd = true;
                 self.dmarq.assert();
                 (self.reg.status).set_bit(reg::STATUS::BSY, false);
                 self.exec_cmd(WriteSectors as u8)
@@ -732,6 +737,22 @@ impl IdeDrive {
                 // just assert the irq and go on our merry way
                 (self.reg.status).set_bit(reg::STATUS::BSY, false);
 
+                self.assert_intrq();
+                Ok(())
+            }
+
+            Ok(ExecuteDeviceDiagnostic) => {
+                self.reg.error = 0x01;
+                self.reg.sector_count = 0x01;
+                self.reg.lba0_sector_no = 0x01;
+                self.reg.lba1_cyl_lo = 0x00;
+                self.reg.lba2_cyl_hi = 0x00;
+                self.reg.lba3_dev_head = 0x00;
+                (self.reg.status)
+                    .set_bit(reg::STATUS::BSY, false)
+                    .set_bit(reg::STATUS::DRDY, true)
+                    .set_bit(reg::STATUS::DRQ, false)
+                    .set_bit(reg::STATUS::ERR, false);
                 self.assert_intrq();
                 Ok(())
             }
@@ -1069,7 +1090,10 @@ impl IdeController {
             CylinderLo | Lba1 => Ok(ide.reg.lba1_cyl_lo = val),
             CylinderHi | Lba2 => Ok(ide.reg.lba2_cyl_hi = val),
             DeviceHead | Lba3 => unreachable!("should be handled above"),
-            Command | Status => ide.exec_cmd(val),
+            Command | Status => {
+                ide.dma_cmd = false;
+                ide.exec_cmd(val)
+            }
             DevControl | AltStatus => {
                 ide.reg.srst = val.get_bit(2);
                 ide.reg.nein = val.get_bit(1);

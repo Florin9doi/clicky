@@ -21,6 +21,7 @@ pub struct EIDECon {
     ide0_cfg: IdeDriveCfg,
     ide1_cfg: IdeDriveCfg,
     ide_irq: irq::Sender,
+    pp5002: bool,
     ide_irq_latched: bool,
     ide_irq_was_asserted: bool,
     ide: IdeController,
@@ -41,13 +42,14 @@ pub struct EIDECon {
 pub struct DmaErr;
 
 impl EIDECon {
-    pub fn new(mut ide_irq: irq::Sender, dmarq: irq::Sender) -> EIDECon {
+    pub fn new(mut ide_irq: irq::Sender, dmarq: irq::Sender, pp5002: bool) -> EIDECon {
         ide_irq.clear();
         let (ata_irq_tx, _ata_irq_rx) = irq::new(irq::Pending::new(), "IDE ATA");
         EIDECon {
             ide0_cfg: Default::default(),
             ide1_cfg: Default::default(),
             ide_irq,
+            pp5002,
             ide_irq_latched: false,
             ide_irq_was_asserted: false,
             ide: IdeController::new(ata_irq_tx, dmarq),
@@ -150,6 +152,7 @@ impl Memory for EIDECon {
             0x014 => Ok(self.ide1_cfg.primary_timing[1]),
             0x018 => Ok(self.ide1_cfg.secondary_timing[0]),
             0x01c => Ok(self.ide1_cfg.secondary_timing[1]),
+            0x024 if self.pp5002 => Ok(0x60 | (self.ide_irq_latched as u32) << 4),
             0x024 => Ok(0x70), // success x3
             0x028 => {
                 let val = *self
@@ -194,6 +197,13 @@ impl Memory for EIDECon {
             0x014 => Ok(self.ide1_cfg.primary_timing[1] = val),
             0x018 => Ok(self.ide1_cfg.secondary_timing[0] = val),
             0x01c => Ok(self.ide1_cfg.secondary_timing[1] = val),
+            0x024 if self.pp5002 => {
+                if val.get_bit(4) {
+                    self.ide_irq_latched = false;
+                    self.ide_irq.clear();
+                }
+                Err(StubWrite(Trace, ()))
+            }
             0x024 => Err(StubWrite(Trace, ())),
             0x028 => {
                 self.ide0_cfg.config = val;

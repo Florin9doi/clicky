@@ -6,7 +6,7 @@ use crate::sys::ipod4g::devices;
 use crate::sys::ipod4g::irq::Receiver;
 use crate::sys::ipod4g::irq::Sender;
 use crate::sys::ipod4g::ArcMutexDevice;
-use crate::sys::ipod4g::Model;
+use crate::sys::ipod4g::{Model, SoC};
 
 /// Peripherals common to every PortalPlayer SoC
 #[derive(Debug)]
@@ -86,8 +86,8 @@ impl PpCore {
             i2s: I2SCon::new(),
             ppcon: PPCon::new(),
             intcon: IntCon::new(),
-            eidecon: EIDECon::new(ide_irq_tx, ide_dmarq_tx),
-            memcon: MemCon::new(),
+            eidecon: EIDECon::new(ide_irq_tx, ide_dmarq_tx, model.soc == SoC::Pp5002),
+            memcon: MemCon::new(model.soc == SoC::Pp5002),
             mlcd: MonoLcdBridge::new(model.make_panel()),
             cachecon: CacheCon::new(),
             gpio_abcd: ArcMutexDevice::new(devices::GpioBlock::new(gpio0_irq_tx, ["A", "B", "C", "D"])),
